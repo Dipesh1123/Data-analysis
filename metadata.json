@@ -1,0 +1,5 @@
+{
+  "name": "SPSS Auto-Structurer",
+  "description": "An intelligent system that converts static questionnaires (PDF/Word) into structured SPSS-style datasets, generates data entry forms, and manages statistical data exports using Gemini 3 Pro.",
+  "requestFramePermissions": []
+}

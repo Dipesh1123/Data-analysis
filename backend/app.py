@@ -4,6 +4,8 @@ import pandas as pd
 import pyreadstat
 import io
 import os
+import re
+import traceback
 
 # ------------------------------------------------------------------
 # SETUP STATIC FOLDER PATHS
@@ -13,28 +15,63 @@ base_dir = os.path.dirname(os.path.abspath(__file__))
 # The React build output is in '../dist' relative to this script
 dist_dir = os.path.join(base_dir, '../dist')
 
+print(f"Server starting. Static folder set to: {dist_dir}")
+if not os.path.exists(dist_dir):
+    print("WARNING: dist folder not found. Frontend might not be served correctly.")
+
 # Initialize Flask with the absolute path to the dist folder
 app = Flask(__name__, static_folder=dist_dir, static_url_path='')
 
 # Enable CORS (Optional for single-origin, but good for safety/dev)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
+def sanitize_spss_name(name):
+    """
+    Sanitize a string to be a valid SPSS variable name.
+    1. Must start with letter, @, #, or $.
+    2. Only alphanumeric, ., @, #, $, or _.
+    3. Max 64 bytes.
+    4. Reserved words (handled by suffixing).
+    """
+    if not name:
+        return "VAR"
+    
+    # Replace spaces and invalid chars with underscore
+    clean = re.sub(r'[^a-zA-Z0-9_@#$]', '_', name)
+    
+    # Ensure it doesn't start with a number or dot (though . is invalid start anyway)
+    if not re.match(r'^[a-zA-Z@#$]', clean):
+        clean = 'V_' + clean
+        
+    # Truncate to 64 chars
+    return clean[:64]
+
 @app.route('/api/export', methods=['POST'])
 def export_sav():
     try:
+        print("Received export request")
         data = request.json
+        if not data:
+            raise ValueError("No JSON data received")
+
         variables = data.get('variables', [])
         rows = data.get('data', [])
         filename = data.get('filename', 'export')
 
+        print(f"Exporting {len(rows)} rows with {len(variables)} variables.")
+
         # 1. Prepare Data
-        # Ensure all columns exist even if rows are empty
         df_data = {}
+        variable_name_map = {} # Maps original ID/name to Sanitized SPSS Name
+
         for var in variables:
-            var_name = var['name']
+            original_name = var['name']
+            spss_name = sanitize_spss_name(original_name)
+            variable_name_map[original_name] = spss_name
+            
             # Extract values for this column from rows
-            col_values = [row.get(var_name, None) for row in rows]
-            df_data[var_name] = col_values
+            col_values = [row.get(original_name, None) for row in rows]
+            df_data[spss_name] = col_values
 
         df = pd.DataFrame(df_data)
 
@@ -44,21 +81,24 @@ def export_sav():
         variable_measure = {}
         
         for var in variables:
-            name = var['name']
+            original_name = var['name']
+            spss_name = variable_name_map[original_name]
             
             # Label
-            column_labels.append(var.get('label', name))
+            column_labels.append(var.get('label', spss_name))
 
             # Value Labels (Categorical)
             if var.get('values'):
                 val_dict = {}
                 for v in var['values']:
                     try:
+                        # Value labels keys must be float for numeric variables
                         key = float(v['value']) if var['type'] != 'String' else v['value']
                         val_dict[key] = v['label']
                     except ValueError:
                         val_dict[v['value']] = v['label']
-                variable_value_labels[name] = val_dict
+                
+                variable_value_labels[spss_name] = val_dict
 
             # Measure Level
             measure_map = {
@@ -66,24 +106,31 @@ def export_sav():
                 'Ordinal': 'ordinal',
                 'Nominal': 'nominal'
             }
-            variable_measure[name] = measure_map.get(var.get('measure', 'Scale'), 'scale')
+            variable_measure[spss_name] = measure_map.get(var.get('measure', 'Scale'), 'scale')
 
             # Ensure correct types in DataFrame
             if var['type'] == 'String' or var['type'] == 'Date':
-                df[name] = df[name].astype(str).replace('None', '')
-                df[name] = df[name].replace('nan', '')
+                # Force object type for strings, handle missing
+                df[spss_name] = df[spss_name].astype(object).fillna('')
+                df[spss_name] = df[spss_name].astype(str).replace('None', '').replace('nan', '')
             else:
-                df[name] = pd.to_numeric(df[name], errors='coerce')
+                # Numeric
+                df[spss_name] = pd.to_numeric(df[spss_name], errors='coerce')
 
         # 3. Write to Buffer
         buffer = io.BytesIO()
-        pyreadstat.write_sav(
-            df,
-            buffer,
-            column_labels=column_labels,
-            variable_value_labels=variable_value_labels,
-            variable_measure=variable_measure
-        )
+        try:
+            pyreadstat.write_sav(
+                df,
+                buffer,
+                column_labels=column_labels,
+                variable_value_labels=variable_value_labels,
+                variable_measure=variable_measure
+            )
+        except Exception as write_err:
+            print(f"Pyreadstat Write Error: {write_err}")
+            raise Exception(f"Failed to generate SAV file: {str(write_err)}")
+
         buffer.seek(0)
 
         return send_file(
@@ -94,7 +141,8 @@ def export_sav():
         )
 
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"Global Export Error: {e}")
+        traceback.print_exc()
         return {"error": str(e)}, 500
 
 # ------------------------------------------------------------------

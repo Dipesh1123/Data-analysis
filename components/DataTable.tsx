@@ -46,7 +46,16 @@ export const DataTable: React.FC<DataTableProps> = ({ variables, data, title, on
         })
       });
 
-      if (!response.ok) throw new Error('Backend not connected or error occurred');
+      if (!response.ok) {
+        let errorMsg = 'Unknown error';
+        try {
+            const errorData = await response.json();
+            errorMsg = errorData.error || errorData.message || JSON.stringify(errorData);
+        } catch (e) {
+            errorMsg = await response.text();
+        }
+        throw new Error(`Server Error (${response.status}): ${errorMsg}`);
+      }
 
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
@@ -56,8 +65,9 @@ export const DataTable: React.FC<DataTableProps> = ({ variables, data, title, on
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-    } catch (error) {
-      alert("Failed to export .SAV file. \n\nPlease ensure the Python backend is running.\n1. cd backend\n2. pip install -r requirements.txt\n3. python app.py");
+    } catch (error: any) {
+      console.error(error);
+      alert(`Failed to export .SAV file.\n\nError details: ${error.message}\n\nIf you are seeing a 404 or 500 error, ensure the backend is running correctly.`);
     } finally {
       setIsExporting(false);
     }

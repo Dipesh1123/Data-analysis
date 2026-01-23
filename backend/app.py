@@ -1,10 +1,10 @@
-from flask import Flask, request, send_file, send_from_directory
+from flask import Flask, request, send_file, send_from_directory, after_this_request
 from flask_cors import CORS
 import pandas as pd
 import pyreadstat
-import io
 import os
 import re
+import tempfile
 import traceback
 
 # ------------------------------------------------------------------
@@ -117,24 +117,42 @@ def export_sav():
                 # Numeric
                 df[spss_name] = pd.to_numeric(df[spss_name], errors='coerce')
 
-        # 3. Write to Buffer
-        buffer = io.BytesIO()
+        # 3. Write to a temporary filesystem path (pyreadstat requires a path-like object)
+        tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.sav')
+        tmp_path = tmp_file.name
+        # Close the NamedTemporaryFile so pyreadstat can open/write it on all platforms
+        tmp_file.close()
+
         try:
             pyreadstat.write_sav(
                 df,
-                buffer,
+                tmp_path,
                 column_labels=column_labels,
                 variable_value_labels=variable_value_labels,
                 variable_measure=variable_measure
             )
         except Exception as write_err:
             print(f"Pyreadstat Write Error: {write_err}")
+            # Ensure the temp file is removed on error
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
             raise Exception(f"Failed to generate SAV file: {str(write_err)}")
 
-        buffer.seek(0)
+        # Schedule cleanup after the response is sent
+        @after_this_request
+        def remove_file(response):
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            return response
 
         return send_file(
-            buffer,
+            tmp_path,
             as_attachment=True,
             download_name=f"{filename}.sav",
             mimetype="application/x-spss-sav"
@@ -144,6 +162,7 @@ def export_sav():
         print(f"Global Export Error: {e}")
         traceback.print_exc()
         return {"error": str(e)}, 500
+
 
 # ------------------------------------------------------------------
 # FRONTEND SERVING

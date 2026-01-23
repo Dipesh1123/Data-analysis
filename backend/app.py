@@ -1,11 +1,18 @@
-from flask import Flask, request, send_file, send_from_directory, after_this_request
+from flask import Flask, request, send_file, send_from_directory, after_this_request, jsonify
 from flask_cors import CORS
 import pandas as pd
-import pyreadstat
 import os
 import re
 import tempfile
 import traceback
+import sys
+
+# Try importing pyreadstat, handle potential missing dependencies
+try:
+    import pyreadstat
+except ImportError as e:
+    print(f"CRITICAL ERROR: Failed to import pyreadstat. {e}")
+    pyreadstat = None
 
 # ------------------------------------------------------------------
 # SETUP STATIC FOLDER PATHS
@@ -46,10 +53,18 @@ def sanitize_spss_name(name):
     # Truncate to 64 chars
     return clean[:64]
 
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    return jsonify({"status": "healthy", "pyreadstat_installed": pyreadstat is not None})
+
 @app.route('/api/export', methods=['POST'])
 def export_sav():
     try:
         print("Received export request")
+        
+        if pyreadstat is None:
+            raise ImportError("pyreadstat library is not installed or failed to load on the server.")
+
         data = request.json
         if not data:
             raise ValueError("No JSON data received")
@@ -118,10 +133,9 @@ def export_sav():
                 df[spss_name] = pd.to_numeric(df[spss_name], errors='coerce')
 
         # 3. Write to a temporary filesystem path (pyreadstat requires a path-like object)
-        tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.sav')
-        tmp_path = tmp_file.name
-        # Close the NamedTemporaryFile so pyreadstat can open/write it on all platforms
-        tmp_file.close()
+        # Use tempfile.gettempdir() explicitly to be safe
+        fd, tmp_path = tempfile.mkstemp(suffix='.sav')
+        os.close(fd) # Close the file descriptor, we just need the path
 
         try:
             pyreadstat.write_sav(
@@ -139,7 +153,7 @@ def export_sav():
                     os.remove(tmp_path)
             except Exception:
                 pass
-            raise Exception(f"Failed to generate SAV file: {str(write_err)}")
+            raise Exception(f"Failed to generate SAV file (write error): {str(write_err)}")
 
         # Schedule cleanup after the response is sent
         @after_this_request

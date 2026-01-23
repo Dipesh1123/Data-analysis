@@ -124,6 +124,9 @@ export const VariableReview: React.FC<VariableReviewProps> = ({ variables, onCon
 
   const exportSav = async () => {
     setIsExporting(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 60000); // 60s timeout
+
     try {
       const response = await fetch(API_ENDPOINTS.EXPORT, {
         method: 'POST',
@@ -132,8 +135,11 @@ export const VariableReview: React.FC<VariableReviewProps> = ({ variables, onCon
           variables: localVariables,
           data: [], // Empty data for template
           filename: `${projectName}_template`
-        })
+        }),
+        signal: controller.signal
       });
+
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         let errorMsg = 'Unknown error';
@@ -156,9 +162,14 @@ export const VariableReview: React.FC<VariableReviewProps> = ({ variables, onCon
       document.body.removeChild(a);
     } catch (error: any) {
       console.error(error);
-      alert(`Failed to export .SAV file.\n\nError details: ${error.message}\n\nIf you are seeing a 404 or 500 error, ensure the backend is running correctly.`);
+      if (error.name === 'AbortError') {
+        alert("Export timed out. The server took too long to respond. Please try again or check the backend logs.");
+      } else {
+        alert(`Failed to export .SAV file.\n\nError details: ${error.message}\n\nIf you are seeing a 404 or 500 error, ensure the backend is running correctly.`);
+      }
     } finally {
       setIsExporting(false);
+      clearTimeout(timeoutId);
     }
   };
 

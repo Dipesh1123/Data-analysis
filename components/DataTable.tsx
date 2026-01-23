@@ -35,6 +35,9 @@ export const DataTable: React.FC<DataTableProps> = ({ variables, data, title, on
 
   const exportSav = async () => {
     setIsExporting(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 60000); // 60s timeout
+
     try {
       const response = await fetch(API_ENDPOINTS.EXPORT, {
         method: 'POST',
@@ -43,8 +46,11 @@ export const DataTable: React.FC<DataTableProps> = ({ variables, data, title, on
           variables: variables,
           data: data,
           filename: `${title}_data`
-        })
+        }),
+        signal: controller.signal
       });
+
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         let errorMsg = 'Unknown error';
@@ -67,9 +73,14 @@ export const DataTable: React.FC<DataTableProps> = ({ variables, data, title, on
       document.body.removeChild(a);
     } catch (error: any) {
       console.error(error);
-      alert(`Failed to export .SAV file.\n\nError details: ${error.message}\n\nIf you are seeing a 404 or 500 error, ensure the backend is running correctly.`);
+      if (error.name === 'AbortError') {
+        alert("Export timed out. The server took too long to respond. Please try again or check the backend logs.");
+      } else {
+        alert(`Failed to export .SAV file.\n\nError details: ${error.message}\n\nIf you are seeing a 404 or 500 error, ensure the backend is running correctly.`);
+      }
     } finally {
       setIsExporting(false);
+      clearTimeout(timeoutId);
     }
   };
 

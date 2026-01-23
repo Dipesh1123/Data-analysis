@@ -3,11 +3,19 @@
 // ------------------------------------------------------------------
 // CONFIGURATION INSTRUCTIONS
 // ------------------------------------------------------------------
-// 1. If running locally: Use 'http://localhost:5000'
-// 2. If deployed to Render: Replace with your Render URL (e.g., 'https://my-app.onrender.com')
+// 1. Local Development: The default is 'http://localhost:5000'
+// 2. Production (Render): 
+//    - If deploying Frontend separately: Set 'VITE_API_BASE_URL' env var.
+//    - If serving Frontend from Backend: Leave it empty, it defaults to relative path.
 // ------------------------------------------------------------------
 
-export const API_BASE_URL = 'http://localhost:5000';
+// Ensure env object exists
+const env = (import.meta as any).env || {};
+
+// If VITE_API_BASE_URL is set, use it.
+// Otherwise, if in Production mode (built), use empty string '' (relative path).
+// If in Development mode, use localhost:5000.
+export const API_BASE_URL = env.VITE_API_BASE_URL || (env.PROD ? '' : 'http://localhost:5000');
 
 export const API_ENDPOINTS = {
   EXPORT: `${API_BASE_URL}/api/export`,

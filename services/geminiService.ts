@@ -2,8 +2,7 @@ import { GoogleGenAI, Type, Schema } from "@google/genai";
 import { SPSSVariable, MeasureType, RoleType, AlignType, VariableType } from "../types";
 import { v4 as uuidv4 } from 'uuid';
 
-const apiKey = process.env.API_KEY || '';
-const ai = new GoogleGenAI({ apiKey });
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
 // Define the schema strictly matching the SPSS structure requirements
 const valueLabelSchema: Schema = {

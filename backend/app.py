@@ -1,12 +1,23 @@
-from flask import Flask, request, send_file
+from flask import Flask, request, send_file, send_from_directory
 from flask_cors import CORS
 import pandas as pd
 import pyreadstat
 import io
 import os
 
-app = Flask(__name__)
-CORS(app)  # Enable CORS for React frontend
+# ------------------------------------------------------------------
+# SETUP STATIC FOLDER PATHS
+# ------------------------------------------------------------------
+# Get the absolute path to the directory where this script is located (backend/)
+base_dir = os.path.dirname(os.path.abspath(__file__))
+# The React build output is in '../dist' relative to this script
+dist_dir = os.path.join(base_dir, '../dist')
+
+# Initialize Flask with the absolute path to the dist folder
+app = Flask(__name__, static_folder=dist_dir, static_url_path='')
+
+# Enable CORS (Optional for single-origin, but good for safety/dev)
+CORS(app, resources={r"/*": {"origins": "*"}})
 
 @app.route('/api/export', methods=['POST'])
 def export_sav():
@@ -31,8 +42,7 @@ def export_sav():
         column_labels = []
         variable_value_labels = {}
         variable_measure = {}
-        formats = {}
-
+        
         for var in variables:
             name = var['name']
             
@@ -41,16 +51,13 @@ def export_sav():
 
             # Value Labels (Categorical)
             if var.get('values'):
-                # Convert list of objects {value: '1', label: 'Male'} to dict {1: 'Male'}
                 val_dict = {}
                 for v in var['values']:
                     try:
-                        # Try to convert to float for numeric variables, keep string for string vars
                         key = float(v['value']) if var['type'] != 'String' else v['value']
                         val_dict[key] = v['label']
                     except ValueError:
                         val_dict[v['value']] = v['label']
-                
                 variable_value_labels[name] = val_dict
 
             # Measure Level
@@ -64,8 +71,8 @@ def export_sav():
             # Ensure correct types in DataFrame
             if var['type'] == 'String' or var['type'] == 'Date':
                 df[name] = df[name].astype(str).replace('None', '')
+                df[name] = df[name].replace('nan', '')
             else:
-                # Numeric
                 df[name] = pd.to_numeric(df[name], errors='coerce')
 
         # 3. Write to Buffer
@@ -90,6 +97,33 @@ def export_sav():
         print(f"Error: {e}")
         return {"error": str(e)}, 500
 
+# ------------------------------------------------------------------
+# FRONTEND SERVING
+# ------------------------------------------------------------------
+
+@app.route('/')
+def serve():
+    """Serve the React index.html"""
+    if os.path.exists(os.path.join(app.static_folder, 'index.html')):
+        return send_from_directory(app.static_folder, 'index.html')
+    return {"status": "error", "message": "Frontend build not found in ../dist. Did you run 'npm run build'?"}, 404
+
+@app.route('/<path:path>')
+def static_proxy(path):
+    """
+    Serve static files (js, css, images) directly.
+    If file doesn't exist, fall back to index.html for React Router handling.
+    """
+    # 1. Try to find the actual file in 'dist'
+    if os.path.exists(os.path.join(app.static_folder, path)):
+        return send_from_directory(app.static_folder, path)
+    
+    # 2. Fallback to index.html for client-side routing (e.g., /dashboard)
+    if os.path.exists(os.path.join(app.static_folder, 'index.html')):
+        return send_from_directory(app.static_folder, 'index.html')
+        
+    return "File not found", 404
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=True)
+    app.run(host='0.0.0.0', port=port)
